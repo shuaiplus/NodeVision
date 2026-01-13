@@ -1,0 +1,592 @@
+<!-- 
+  NodeVision - Dynamic Noise Typography Lab
+  
+  An open-source kinetic typography experiment.
+  Generate animated noise text effects and export as GIF.
+
+  License: MIT License
+  Original Author: [Your Name/Handle]
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <title>NodeVision - Dynamic Noise Typography Lab</title>
+  <!-- 引入 GIF.js 库 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.js"></script>
+  <style>
+    :root{
+      --bg:#121212; --panel:#1e1e1e; --text:#e0e0e0; --primary:#0074D9;
+      --border:#333; --win-border:#666; --title-bg:#2a2a2a; --rec-color:#ff4757;
+    }
+    *{box-sizing:border-box; user-select:none;}
+    body{ 
+      margin:0; 
+      /* 优化字体栈，适配多平台 */
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+      background:var(--bg); 
+      color:var(--text); 
+      overflow:hidden; 
+      height:100vh; 
+    }
+
+    /* Window */
+    #window-container{
+      position:absolute; border:2px solid var(--win-border); background:#000;
+      box-shadow:0 0 30px rgba(0,0,0,0.6); display:flex; flex-direction:column;
+      z-index:10; min-width:200px; min-height:150px; transition: border-color 0.3s;
+    }
+    #window-container.recording { border-color: var(--rec-color); box-shadow: 0 0 15px var(--rec-color); }
+    
+    #title-bar{ height:28px; background:var(--title-bg); display:flex; align-items:center; padding:0 10px; gap:8px; cursor:move; flex-shrink:0; }
+    .win-dot{ width:12px; height:12px; border-radius:50%; cursor:pointer; transition:opacity .2s; }
+    .win-dot:hover{ opacity:0.8; }
+    .red{background:#ff5f57;} .yellow{background:#ffbd2e;} .green{background:#28c840;}
+    
+    #main-canvas{ width:100%; height:100%; display:block; background:#000; }
+    #rec-progress { height:3px; width:0%; background:var(--rec-color); position:absolute; bottom:0; left:0; transition:width 0.1s linear; z-index:30; }
+
+    /* Resizers */
+    .resizer{ position:absolute; background:transparent; z-index:20; }
+    .n{top:-5px;left:5px;right:5px;height:10px;cursor:ns-resize;}
+    .s{bottom:-5px;left:5px;right:5px;height:10px;cursor:ns-resize;}
+    .w{left:-5px;top:5px;bottom:5px;width:10px;cursor:ew-resize;}
+    .e{right:-5px;top:5px;bottom:5px;width:10px;cursor:ew-resize;}
+    .nw{top:-5px;left:-5px;width:10px;height:10px;cursor:nwse-resize;}
+    .ne{top:-5px;right:-5px;width:10px;height:10px;cursor:nesw-resize;}
+    .sw{bottom:-5px;left:-5px;width:10px;height:10px;cursor:nesw-resize;}
+    .se{bottom:-5px;right:-5px;width:10px;height:10px;cursor:nwse-resize;}
+
+    /* Controls */
+    #controls{
+      position:absolute; top:0; right:0; width:320px; height:100vh;
+      background:var(--panel); border-left:1px solid var(--border);
+      padding:20px; overflow-y:auto; display:flex; flex-direction:column; gap:15px; z-index:100;
+    }
+    #controls.disabled { pointer-events: none; opacity: 0.5; filter: grayscale(1); }
+
+    h1{ margin:0; text-align:center; font-size:1.5rem; letter-spacing:1px; font-weight:900; color:#fff; }
+    p{ font-size:0.85rem; line-height:1.6; color:#999; text-align:justify; margin:0; }
+    fieldset{ border:1px solid var(--border); border-radius:6px; padding:10px; margin:0; }
+    legend{ color:var(--primary); font-weight:700; font-size:0.85rem; padding:0 5px; }
+    
+    .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    label{ font-size:0.8rem; color:#bbb; margin:0; }
+    span.val { font-family: monospace; color: var(--primary); font-size: 0.8rem; }
+    
+    input[type="text"], select, textarea {
+      width:100%; background:var(--bg); border:1px solid var(--border); color:var(--text);
+      padding:6px; border-radius:4px; font-size:0.9rem; font-family:inherit; margin-bottom: 5px;
+    }
+    textarea{ resize:vertical; min-height:40px; margin-bottom:0; }
+    input[type="range"]{ width:100%; cursor:pointer; accent-color:var(--primary); display:block; margin: 4px 0 10px 0; }
+    
+    button{
+      width:100%; padding:8px; background:#333; border:none; border-radius:4px;
+      color:#fff; font-weight:bold; cursor:pointer; transition:0.2s; margin-top: 5px;
+    }
+    button:hover{ background:#444; }
+    button#rec-btn { background: var(--primary); margin-top: 8px; }
+    button#rec-btn:hover { background: #005bb5; }
+    button#rec-btn.processing { background: var(--rec-color); cursor: wait; }
+
+    .palette{ display:grid; grid-template-columns:repeat(8,1fr); gap:4px; margin-top:5px; }
+    .swatch{ aspect-ratio:1; border-radius:3px; cursor:pointer; border:2px solid transparent; transition:transform .1s; }
+    .swatch:hover{ transform:scale(1.1); }
+    .swatch.active{ border-color:#fff; box-shadow:0 0 4px #fff; }
+  </style>
+</head>
+<body>
+
+<div id="window-container">
+  <div id="title-bar">
+    <div class="win-dot red" onclick="resetWin()"></div>
+    <div class="win-dot yellow" onclick="resetWin()"></div>
+    <div class="win-dot green" onclick="resetWin()"></div>
+  </div>
+  <canvas id="main-canvas"></canvas>
+  <div id="rec-progress"></div>
+  <div class="resizer n" data-d="n"></div><div class="resizer s" data-d="s"></div>
+  <div class="resizer w" data-d="w"></div><div class="resizer e" data-d="e"></div>
+  <div class="resizer nw" data-d="nw"></div><div class="resizer ne" data-d="ne"></div>
+  <div class="resizer sw" data-d="sw"></div><div class="resizer se" data-d="se"></div>
+</div>
+
+<aside id="controls">
+  <h1>NodeVision</h1>
+  <p>播放时噪点运动，文字清晰；<br>暂停时噪点冻结，文字不可读。</p>
+
+  <fieldset>
+    <legend>Global</legend>
+    <label>预设 / Presets</label>
+    <select id="preset-select">
+      <option value="flux">能量流 (Flux)</option>
+      <option value="hacker">黑客风暴 (Hacker)</option>
+      <option value="classic">黑白经典 (Classic)</option>
+      <option value="rainbow">彩虹风暴 (Rainbow)</option>
+      <option value="doomsday">末日余辉 (Doomsday)</option>
+      <option value="myopia">高度近视 (Myopia)</option>
+    </select>
+    <button id="play-btn">暂停</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Export GIF</legend>
+    <div class="row"><label>帧率 / FPS</label><span class="val" id="rec-fps-val"></span></div>
+    <input type="range" id="rec-fps" min="15" max="50" step="5" value="30">
+    <button id="rec-btn">导出循环 GIF</button>
+    <p style="font-size:0.7rem; margin-top:5px; color:#666;">* 智能计算完美循环周期</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Text</legend>
+    <label>内容 / Content</label>
+    <textarea id="text-input" rows="3"></textarea>
+    <div class="row"><label>大小 / Size</label><span class="val" id="font-val"></span></div>
+    <input type="range" id="font-slider" min="20" max="300">
+    <label>粗细 / Weight</label>
+    <select id="weight-select">
+      <option value="normal">Normal</option>
+      <option value="bold">Bold</option>
+      <option value="900">Heavy</option>
+    </select>
+  </fieldset>
+
+  <fieldset>
+    <legend>Motion</legend>
+    <label>模式 / Pattern</label>
+    <select id="pattern-select">
+      <option value="flow">流场 (Flow)</option>
+      <option value="linear">直线 (Linear)</option>
+      <option value="hacker">黑客 (Hacker)</option>
+      <option value="vibrate">抖动 (Vibrate)</option>
+    </select>
+    <div class="row"><label>速度 / Speed</label><span class="val" id="speed-val"></span></div>
+    <input type="range" id="speed-slider" min="0.1" max="20" step="0.1">
+    <div id="dir-group">
+      <label>方向 / Direction</label>
+      <select id="dir-select"></select>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Noise</legend>
+    <div class="row"><label>密度 / Density</label><span class="val" id="dens-val"></span></div>
+    <input type="range" id="dens-slider" min="0" max="1" step="0.01">
+    <label>颜色 (Shift多选) / Color</label>
+    <div id="palette-noise" class="palette"></div>
+    <label style="margin-top:10px">背景 / Background</label>
+    <div id="palette-bg" class="palette"></div>
+  </fieldset>
+</aside>
+
+<script>
+(function(){
+  "use strict";
+
+  const COLORS = ["#FFFFFF","#E0E0E0","#C0C0C0","#808080","#404040","#000000","#FF4136","#FF851B","#FFDC00","#39FF14","#7FDBFF","#0074D9","#B10DC9","#F012BE","#A52A2A","#FF69B4","#DA70D6","#9400D3","#8A2BE2","#4B0082","#00008B","#00BFFF","#00CED1","#20B2AA","#3CB371","#006400","#ADFF2F","#FFFF00","#FFD700","#FFA500"];
+  
+  const DIRS = {
+    linear: [
+        {v:"right",t:"向右 (Right)"}, {v:"left",t:"向左 (Left)"}, 
+        {v:"down",t:"向下 (Down)"}, {v:"up",t:"向上 (Up)"},
+        {v:"up-right",t:"右上 (Up-R)"}, {v:"up-left",t:"左上 (Up-L)"},
+        {v:"down-right",t:"右下 (Dn-R)"}, {v:"down-left",t:"左下 (Dn-L)"}
+    ],
+    hacker: [
+        {v:"down",t:"向下 (Down)"}, {v:"up",t:"向上 (Up)"}
+    ],
+    vibrate: [],
+    flow: [
+        {v:"ripple",t:"涟漪 (Ripple)"},
+        {v:"drift",t:"漂流 (Drift)"}
+    ]
+  };
+  
+  const PRESETS = {
+    flux:    { text:"Vision", size:180, w:"900", spd:2.0, pat:"flow", dir:"ripple", dens:0.65, nc:["#00BFFF","#F012BE"], bg:"#000000" },
+    hacker:  { text:"Vision", size:180, w:"bold", spd:9, pat:"hacker", dir:"down", dens:0.95, nc:["#000000"], bg:"#39FF14" },
+    classic: { text:"Vision", size:180, w:"900", spd:3, pat:"linear", dir:"right", dens:0.6, nc:["#FFFFFF","#C0C0C0"], bg:"#000000" },
+    rainbow: { text:"Vision", size:180, w:"bold", spd:3, pat:"linear", dir:"down-right", dens:0.55, nc:["#FF4136","#FF851B","#FFDC00","#39FF14","#7FDBFF","#B10DC9"], bg:"#000000" },
+    doomsday:{ text:"Vision", size:180, w:"bold", spd:2.3, pat:"hacker", dir:"up", dens:0.5, nc:["#FFD700"], bg:"#A52A2A" },
+    myopia:  { text:"Vision", size:180, w:"bold", spd:20, pat:"vibrate", dir:"", dens:0.5, nc:["#DA70D6"], bg:"#000000" }
+  };
+
+  const DEFAULT_TEXTS = new Set(["Vision"]);
+
+  const dom = {}, state = {
+    cfg: {}, playing: true, frame: 0,
+    cache: { w:0, h:0, noiseBuf:null, maskBuf:null },
+    dirty: { noise:true, mask:true },
+    rec: { active: false, start: 0, totalFrames: 0, fps:30, gifObj: null, workerBlob: null, overrideSpd: null }
+  };
+  let ctx, canvas, loopId;
+
+  const $ = id => document.getElementById(id);
+  const hex2int = hex => {
+    const v = parseInt(hex.slice(1), 16);
+    return 0xFF000000 | ((v&0xFF)<<16) | (v&0xFF00) | ((v>>16)&0xFF);
+  };
+
+  async function loadGifWorker() {
+    try {
+      const resp = await fetch('https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.worker.js');
+      if (!resp.ok) throw new Error();
+      const txt = await resp.text();
+      const blob = new Blob([txt], { type: 'application/javascript' });
+      state.rec.workerBlob = URL.createObjectURL(blob);
+    } catch(e) { console.warn("Worker fallback", e); }
+  }
+
+  function readUI() {
+    const getCols = id => Array.from($(id).querySelectorAll('.active')).map(el=>el.dataset.c);
+    const nc = getCols('palette-noise'), bg = getCols('palette-bg')[0] || COLORS[5];
+    
+    const newCfg = {
+      text: dom.text.value, size: +dom.size.value, w: dom.weight.value,
+      spd: +dom.speed.value, pat: dom.pat.value, dir: dom.dir.value,
+      dens: +dom.dens.value, nc: nc.length?nc:['#fff'], bg: bg
+    };
+
+    if (state.cfg.text !== newCfg.text || state.cfg.size !== newCfg.size || state.cfg.w !== newCfg.w) state.dirty.mask = true;
+    if (state.cfg.dens !== newCfg.dens || JSON.stringify(state.cfg.nc) !== JSON.stringify(newCfg.nc)) state.dirty.noise = true;
+    if (state.cfg.bg !== newCfg.bg) {
+        dom.win.style.backgroundColor = newCfg.bg;
+        canvas.style.backgroundColor = newCfg.bg;
+    }
+
+    state.cfg = newCfg;
+    dom.valSize.textContent = newCfg.size;
+    dom.valSpeed.textContent = newCfg.spd.toFixed(1);
+    dom.valDens.textContent = newCfg.dens.toFixed(2);
+    dom.recFpsVal.textContent = dom.recFps.value;
+  }
+
+  function loadPreset(key) {
+    const p = PRESETS[key];
+    if(!p) return;
+    const currText = dom.text.value;
+    if (DEFAULT_TEXTS.has(currText) || currText.trim() === "") dom.text.value = p.text;
+    dom.size.value=p.size; dom.weight.value=p.w;
+    dom.speed.value=p.spd; dom.pat.value=p.pat; dom.dens.value=p.dens;
+    [dom.palNoise, dom.palBg].forEach(el=>el.querySelectorAll('.active').forEach(s=>s.classList.remove('active')));
+    p.nc.forEach(c => dom.palNoise.querySelector(`[data-c="${c}"]`)?.classList.add('active'));
+    dom.palBg.querySelector(`[data-c="${p.bg}"]`)?.classList.add('active');
+    updDirs(p.pat); dom.dir.value = p.dir;
+    readUI();
+  }
+
+  function genNoise(w, h) {
+    const buf = new Uint32Array(w * h);
+    const cols = state.cfg.nc.map(hex2int);
+    const d = state.cfg.dens;
+    for(let i=0; i<buf.length; i++) {
+      if(Math.random() < d) buf[i] = cols[(Math.random()*cols.length)|0];
+      else buf[i] = 0; 
+    }
+    return buf;
+  }
+
+  function genMask(w, h) {
+    const c = document.createElement('canvas');
+    c.width=w; c.height=h;
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = `${state.cfg.w} ${state.cfg.size}px "Microsoft YaHei",sans-serif`;
+    const lines = state.cfg.text.split('\n');
+    const lh = state.cfg.size * 1.15;
+    const startY = h/2 - (lines.length*lh)/2 + lh/2;
+    lines.forEach((l, i) => x.fillText(l, w/2, startY + i*lh));
+    return x.getImageData(0,0,w,h).data;
+  }
+
+  function render() {
+    if (!state.playing && !state.rec.active) return;
+    const w = canvas.width, h = canvas.height;
+    if (!w || !h) return;
+
+    if (state.cache.w !== w || state.cache.h !== h) {
+      state.cache.w = w; state.cache.h = h;
+      state.dirty.noise = state.dirty.mask = true;
+    }
+    if (state.dirty.noise) { state.cache.noiseBuf = genNoise(w, h); state.dirty.noise = false; }
+    if (state.dirty.mask) { state.cache.maskBuf = genMask(w, h); state.dirty.mask = false; }
+
+    const imgData = ctx.createImageData(w, h);
+    const buf32 = new Uint32Array(imgData.data.buffer);
+    const noise32 = state.cache.noiseBuf;
+    const mask8 = state.cache.maskBuf;
+
+    buf32.fill(hex2int(state.cfg.bg));
+
+    const cfg = state.cfg;
+    const rawSpd = state.rec.active && state.rec.overrideSpd !== null ? state.rec.overrideSpd : cfg.spd;
+    const normSpeed = rawSpd * (w / 800);
+    const shift = state.frame * normSpeed;
+    let getSrc;
+
+    switch (cfg.pat) {
+      case 'flow':
+        const t = state.frame * rawSpd * 0.02;
+        const amp = normSpeed * 15; 
+        const freq = 0.02;
+        if (cfg.dir === 'ripple') {
+           getSrc = (x,y,inM) => {
+             if(!inM) return [x,y];
+             const sx = x + Math.sin(y * freq + t) * amp;
+             const sy = y + Math.cos(x * freq + t) * amp;
+             return [sx, sy];
+           }
+        } else { 
+           getSrc = (x,y,inM) => inM ? [x + Math.sin(y * freq + t) * amp, y] : [x,y];
+        }
+        break;
+      case 'linear':
+        let sx=0, sy=0;
+        if(cfg.dir.includes('right')) sx = shift; else if(cfg.dir.includes('left')) sx = -shift;
+        if(cfg.dir.includes('down')) sy = shift; else if(cfg.dir.includes('up')) sy = -shift;
+        getSrc = (x,y,inM) => inM ? [x-sx, y-sy] : [x,y];
+        break;
+      case 'hacker':
+        const hy = (cfg.dir.includes('up')?-1:1) * shift;
+        getSrc = (x,y,inM) => inM ? [x,y] : [x, y-hy];
+        break;
+      case 'vibrate':
+        const vamp = normSpeed * 0.5;
+        getSrc = (x,y,inM) => inM ? [x+(Math.random()-.5)*vamp, y+(Math.random()-.5)*vamp] : [x,y];
+        break;
+      default: getSrc = (x,y) => [x,y];
+    }
+
+    for (let y = 0; y < h; ++y) {
+      const yw = y * w;
+      for (let x = 0; x < w; ++x) {
+        const idx = yw + x;
+        if (mask8[idx << 2 | 3] > 128) {
+          let [sx, sy] = getSrc(x, y, true);
+          sx = (sx % w + w) % w | 0; 
+          sy = (sy % h + h) % h | 0;
+          const sIdx = sy * w + sx;
+          if (sIdx >= 0 && sIdx < noise32.length && noise32[sIdx] !== 0) buf32[idx] = noise32[sIdx];
+        } else {
+          if(cfg.pat === 'hacker') {
+             let [sx, sy] = getSrc(x, y, false);
+             sx = (sx % w + w) % w | 0; sy = (sy % h + h) % h | 0;
+             const sIdx = sy * w + sx;
+             if (sIdx >= 0 && sIdx < noise32.length && noise32[sIdx] !== 0) buf32[idx] = noise32[sIdx];
+          } else {
+             if(noise32[idx] !== 0) buf32[idx] = noise32[idx];
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    
+    if (state.rec.active) {
+      state.rec.gifObj.addFrame(ctx, {copy: true, delay: 1000 / state.rec.fps});
+      state.rec.recFrames++;
+      const progress = Math.min(100, (state.rec.recFrames / state.rec.totalFrames) * 100);
+      dom.recProgress.style.width = `${progress}%`;
+      if (state.rec.recFrames >= state.rec.totalFrames) stopRecord();
+    }
+
+    state.frame++;
+    loopId = requestAnimationFrame(render);
+  }
+
+  function startRecord() {
+    if (state.rec.active) return;
+    const fps = parseInt(dom.recFps.value);
+    const w = canvas.width, h = canvas.height;
+    const pat = state.cfg.pat;
+    
+    let frames = 45;
+    let overrideSpd = null;
+
+    if (pat === 'vibrate') {
+      frames = Math.round(fps * 1.5);
+    } else if (pat === 'flow') {
+      const spd = state.cfg.spd;
+      const idealFrames = (100 * Math.PI) / spd;
+      if (idealFrames < 120) {
+          frames = Math.round(idealFrames);
+          overrideSpd = (100 * Math.PI) / frames;
+      } else {
+          frames = Math.round(fps * 1.5);
+      }
+    } else {
+      const dimension = (state.cfg.dir.includes('left') || state.cfg.dir.includes('right')) ? w : h;
+      const currentNormSpeed = state.cfg.spd * (w / 800);
+      const idealFrames = dimension / currentNormSpeed;
+      if (idealFrames <= 150) {
+        frames = Math.round(idealFrames);
+        if (frames < 10) frames = Math.round(idealFrames * 2);
+        overrideSpd = (dimension / frames) / (w / 800);
+      } else {
+        frames = Math.round(fps * 1.5);
+      }
+    }
+
+    state.rec = { 
+      active: true, start: Date.now(), totalFrames: frames, recFrames: 0, 
+      fps: fps, gifObj: null, workerBlob: state.rec.workerBlob, overrideSpd: overrideSpd 
+    };
+    
+    state.rec.gifObj = new GIF({
+      workers: 4, quality: 10, width: w, height: h,
+      // 使用 Blob 或 Fallback CDN
+      workerScript: state.rec.workerBlob || 'https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.worker.js'
+    });
+
+    dom.controls.classList.add('disabled');
+    dom.win.classList.add('recording');
+    dom.recBtn.textContent = "录制中 (Calculating)...";
+    
+    if(!state.playing) { state.playing = true; render(); }
+  }
+
+  function stopRecord() {
+    state.rec.active = false;
+    dom.win.classList.remove('recording');
+    dom.recProgress.style.width = '0%';
+    dom.recBtn.classList.add('processing');
+    dom.recBtn.textContent = "编码中... / Encoding...";
+
+    state.rec.gifObj.on('finished', blob => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `nodevision_${Date.now()}.gif`;
+        document.body.appendChild(a); a.click();
+        document.body.removeChild(a); URL.revokeObjectURL(url);
+        dom.controls.classList.remove('disabled');
+        dom.recBtn.classList.remove('processing');
+        dom.recBtn.textContent = "导出循环 GIF";
+    });
+    state.rec.gifObj.render();
+  }
+
+  function init() {
+    dom.win = $('window-container'); dom.title = $('title-bar');
+    canvas = $('main-canvas'); ctx = canvas.getContext('2d', {willReadFrequently:true});
+    dom.text=$('text-input'); dom.size=$('font-slider'); dom.weight=$('weight-select');
+    dom.speed=$('speed-slider'); dom.pat=$('pattern-select'); dom.dir=$('dir-select');
+    dom.dens=$('dens-slider'); dom.play=$('play-btn');
+    dom.palNoise=$('palette-noise'); dom.palBg=$('palette-bg');
+    dom.valSize=$('font-val'); dom.valSpeed=$('speed-val'); dom.valDens=$('dens-val');
+    dom.recFps=$('rec-fps'); dom.recBtn=$('rec-btn'); dom.recProgress=$('rec-progress'); dom.controls=$('controls');
+    dom.recFpsVal=$('rec-fps-val');
+
+    loadGifWorker();
+
+    const mkPal = (el, multi) => {
+      el.innerHTML = COLORS.map(c => `<div class="swatch" style="background:${c}" data-c="${c}"></div>`).join('');
+      el.onclick = e => {
+        const t = e.target;
+        if(!t.classList.contains('swatch')) return;
+        if(!multi) el.querySelectorAll('.active').forEach(x=>x.classList.remove('active'));
+        else if(!e.shiftKey) el.querySelectorAll('.active').forEach(x=>x.classList.remove('active'));
+        t.classList.toggle('active', !multi || e.shiftKey || !t.classList.contains('active'));
+        if(!multi && !t.classList.contains('active')) t.classList.add('active');
+        readUI();
+        if(!state.playing) requestAnimationFrame(render);
+      };
+    };
+    mkPal(dom.palNoise, true); mkPal(dom.palBg, false);
+
+    const update = () => { readUI(); if(!state.playing) requestAnimationFrame(render); };
+    ['input','change'].forEach(evt => {
+      dom.text.addEventListener(evt, update);
+      dom.size.addEventListener(evt, update);
+      dom.weight.addEventListener(evt, update);
+      dom.speed.addEventListener(evt, update);
+      dom.dens.addEventListener(evt, update);
+      dom.recFps.addEventListener(evt, update);
+    });
+    
+    dom.pat.addEventListener('change', () => { updDirs(dom.pat.value); update(); });
+    dom.dir.addEventListener('change', update);
+    dom.recBtn.addEventListener('click', startRecord);
+    
+    $('preset-select').addEventListener('change', e => loadPreset(e.target.value));
+    
+    dom.play.addEventListener('click', () => {
+      state.playing = !state.playing;
+      dom.play.textContent = state.playing ? "暂停" : "播放";
+      if(state.playing) render(); else cancelAnimationFrame(loopId);
+    });
+
+    window.resetWin = () => {
+      dom.win.style.cssText = `width:600px;height:400px;left:${(innerWidth-920)/2}px;top:${(innerHeight-400)/2}px`;
+      resizeCanvas();
+    };
+    
+    const resizeCanvas = () => {
+      const h = dom.win.clientHeight - 28;
+      if(canvas.width !== dom.win.clientWidth || canvas.height !== h) {
+        canvas.width = dom.win.clientWidth; canvas.height = h;
+        if(!state.playing) render();
+      }
+    };
+
+    let isDrag = false, startX, startY, iX, iY;
+    dom.title.addEventListener('mousedown', e => {
+      if(state.rec.active || e.target.classList.contains('win-dot')) return;
+      isDrag = true; startX = e.clientX; startY = e.clientY;
+      iX = dom.win.offsetLeft; iY = dom.win.offsetTop;
+      e.preventDefault();
+    });
+
+    let isResize = false, rDir = '', rW, rH, rX, rY;
+    dom.win.querySelectorAll('.resizer').forEach(r => {
+      r.addEventListener('mousedown', e => {
+        if(state.rec.active) return;
+        isResize = true; rDir = r.dataset.d; e.preventDefault(); e.stopPropagation();
+        startX = e.clientX; startY = e.clientY;
+        rW = dom.win.clientWidth; rH = dom.win.clientHeight;
+        rX = dom.win.offsetLeft; rY = dom.win.offsetTop;
+      });
+    });
+
+    window.addEventListener('mousemove', e => {
+      if(isDrag) {
+        dom.win.style.left = iX + (e.clientX - startX) + 'px';
+        dom.win.style.top = iY + (e.clientY - startY) + 'px';
+      } else if(isResize) {
+        const dx = e.clientX - startX, dy = e.clientY - startY;
+        let nw = rW, nh = rH, nl = rX, nt = rY;
+        if(rDir.includes('e')) nw = Math.max(200, rW + dx);
+        if(rDir.includes('s')) nh = Math.max(150, rH + dy);
+        if(rDir.includes('w')) { nw = Math.max(200, rW - dx); nl = rX + (rW - nw); }
+        if(rDir.includes('n')) { nh = Math.max(150, rH - dy); nt = rY + (rH - nh); }
+        dom.win.style.width = nw + 'px'; dom.win.style.height = nh + 'px';
+        dom.win.style.left = nl + 'px'; dom.win.style.top = nt + 'px';
+        resizeCanvas();
+      }
+    });
+
+    window.addEventListener('mouseup', () => { isDrag = isResize = false; });
+
+    resetWin();
+    loadPreset('flux'); // Default to Flux
+    render();
+  }
+
+  function updDirs(p) {
+    const sel = dom.dir; sel.innerHTML = "";
+    DIRS[p].forEach(d => {
+      const o = document.createElement('option');
+      o.value = d.v; o.textContent = d.t;
+      sel.appendChild(o);
+    });
+    $('dir-group').style.display = DIRS[p].length ? 'block' : 'none';
+  }
+
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+
+})();
+</script>
+</body>
+</html>
